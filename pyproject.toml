@@ -1,0 +1,20 @@
+[project]
+name = "laba1"
+version = "0.1.0"
+description = "Лабораторная работа №1. Обработка и очистка данных"
+requires-python = ">=3.14,<3.15"
+
+[tool.poetry]
+package-mode = false
+[tool.poetry.dependencies]
+pandas = "^3.1.2"
+polars = "^2.2.0"
+pyarrow = "^26.0.1"
+sqlalchemy = "^2.1.10"
+psycopg2-binary = "^2.9.13"
+
+[dependency-groups]
+dev = [
+    "jupyter (>=1.1.1,<2.0.0)",
+    "ruff (>=0.17.8,<0.18.0)"
+]
