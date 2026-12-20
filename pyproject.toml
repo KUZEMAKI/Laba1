@@ -16,5 +16,6 @@ psycopg2-binary = "^2.9.13"
 [dependency-groups]
 dev = [
     "jupyter (>=1.1.1,<2.0.0)",
-    "ruff (>=0.17.8,<0.18.0)"
+    "ruff (>=0.17.8,<0.18.0)",
+    "matplotlib (>=3.11.2,<4.0.0)"
 ]
