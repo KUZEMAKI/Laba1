@@ -1,0 +1,65 @@
+{
+  "environment": {
+    "python": "3.14.10",
+    "os": "Windows 11 (10.0.26100)",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 12,
+    "ram_total_gb": 15.73,
+    "ram_available_gb": 6.57,
+    "pandas": "3.1.2",
+    "polars": "2.2.0",
+    "file": "C:\\Users\\Danya\\Desktop\\универ\\Python\\PythonProject\\Laba1\\data\\interim\\grqa_slice_200k_optimized.parquet"
+  },
+  "results": [
+    {
+      "operation": "Чтение Parquet",
+      "pandas_sec": 0.044,
+      "polars_sec": 0.0305,
+      "speedup": 1.45,
+      "pandas_peak_mb": 0.1,
+      "polars_peak_mb": 0.0
+    },
+    {
+      "operation": "Фильтрация",
+      "pandas_sec": 0.0012,
+      "polars_sec": 0.001,
+      "speedup": 1.22,
+      "pandas_peak_mb": 0.2,
+      "polars_peak_mb": 0.0
+    },
+    {
+      "operation": "Группировка и агрегирование",
+      "pandas_sec": 0.0104,
+      "polars_sec": 0.0044,
+      "speedup": 2.38,
+      "pandas_peak_mb": 4.6,
+      "polars_peak_mb": 0.0
+    },
+    {
+      "operation": "Сортировка",
+      "pandas_sec": 0.0009,
+      "polars_sec": 0.0004,
+      "speedup": 2.16,
+      "pandas_peak_mb": 0.0,
+      "polars_peak_mb": 0.0
+    },
+    {
+      "operation": "Соединение таблиц",
+      "pandas_sec": 0.3205,
+      "polars_sec": 0.0031,
+      "speedup": 104.05,
+      "pandas_peak_mb": 18.9,
+      "polars_peak_mb": 0.0
+    },
+    {
+      "operation": "Цепочка операций (ленивый режим)",
+      "pandas_sec": 0.0117,
+      "polars_sec": 0.0134,
+      "speedup": 0.87,
+      "pandas_peak_mb": 4.6,
+      "polars_peak_mb": 0.0
+    }
+  ],
+  "polars_lazy_group_sec": 0.01,
+  "polars_lazy_group_peak_mb": 0.0
+}
