@@ -1,0 +1,74 @@
+[
+  {
+    "stage": "normalize_columns",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "coerce_types",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "hidden_missing",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "drop_duplicates",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "полных=0, по obs_id=0"
+  },
+  {
+    "stage": "normalize_categories",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "clean_text",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "normalize_units",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "domain_constraints",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": ""
+  },
+  {
+    "stage": "flag_outliers",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "выбросов=16753"
+  }
+]
