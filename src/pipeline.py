@@ -158,7 +158,13 @@ def main() -> None:
     args = parser.parse_args()
     try:
         run_pipeline(args)
-    except Exception as e:
+    except (
+        FileNotFoundError,
+        ValueError,
+        OSError,
+        pd.errors.ParserError,
+        pd.errors.EmptyDataError,
+    ) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         sys.exit(1)
 
