@@ -1,23 +1,23 @@
-2026-12-20 20:00:48,569 | INFO | Входной файл: data\interim\grqa_slice_200k.csv
-2026-12-20 20:00:48,569 | INFO | Режим: slice | строк: 200000, столбцов: 40
-2026-12-20 20:00:48,569 | INFO | --- Этап: normalize_columns ---
-2026-12-20 20:00:48,584 | INFO | {"stage": "normalize_columns", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:48,584 | INFO | --- Этап: coerce_types ---
-2026-12-20 20:00:48,648 | INFO | {"stage": "coerce_types", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:48,649 | INFO | --- Этап: hidden_missing ---
-2026-12-20 20:00:49,112 | INFO | {"stage": "hidden_missing", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:49,113 | INFO | --- Этап: drop_duplicates ---
-2026-12-20 20:00:49,479 | INFO | {"stage": "drop_duplicates", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": "полных=0, по obs_id=0"}
-2026-12-20 20:00:49,479 | INFO | --- Этап: normalize_categories ---
-2026-12-20 20:00:50,396 | INFO | {"stage": "normalize_categories", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:50,396 | INFO | --- Этап: clean_text ---
-2026-12-20 20:00:50,763 | INFO | {"stage": "clean_text", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:50,764 | INFO | --- Этап: normalize_units ---
-2026-12-20 20:00:50,815 | INFO | {"stage": "normalize_units", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:50,815 | INFO | --- Этап: domain_constraints ---
-2026-12-20 20:00:50,826 | INFO | {"stage": "domain_constraints", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
-2026-12-20 20:00:50,826 | INFO | --- Этап: flag_outliers ---
-2026-12-20 20:00:50,842 | INFO | {"stage": "flag_outliers", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": "выбросов=16753"}
-2026-12-20 20:00:51,129 | INFO | Результат сохранён: data\processed\clean.parquet
-2026-12-20 20:00:51,129 | INFO | Строк: 200000 -> 200000
-2026-12-20 20:00:51,130 | INFO | Журнал JSON: C:\Users\Danya\Desktop\универ\Python\PythonProject\Laba1\docs\step13_pipeline_log.json
+2026-12-20 20:12:57,869 | INFO | Входной файл: data\interim\grqa_slice_200k.csv
+2026-12-20 20:12:57,869 | INFO | Режим: slice | строк: 200000, столбцов: 40
+2026-12-20 20:12:57,870 | INFO | --- Этап: normalize_columns ---
+2026-12-20 20:12:57,886 | INFO | {"stage": "normalize_columns", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:12:57,886 | INFO | --- Этап: coerce_types ---
+2026-12-20 20:12:57,954 | INFO | {"stage": "coerce_types", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:12:57,954 | INFO | --- Этап: hidden_missing ---
+2026-12-20 20:12:58,392 | INFO | {"stage": "hidden_missing", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:12:58,393 | INFO | --- Этап: drop_duplicates ---
+2026-12-20 20:12:58,721 | INFO | {"stage": "drop_duplicates", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": "полных=0, по obs_id=0"}
+2026-12-20 20:12:58,721 | INFO | --- Этап: normalize_categories ---
+2026-12-20 20:12:59,629 | INFO | {"stage": "normalize_categories", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:12:59,629 | INFO | --- Этап: clean_text ---
+2026-12-20 20:13:00,047 | INFO | {"stage": "clean_text", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:13:00,048 | INFO | --- Этап: normalize_units ---
+2026-12-20 20:13:00,104 | INFO | {"stage": "normalize_units", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:13:00,105 | INFO | --- Этап: domain_constraints ---
+2026-12-20 20:13:00,117 | INFO | {"stage": "domain_constraints", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": ""}
+2026-12-20 20:13:00,118 | INFO | --- Этап: flag_outliers ---
+2026-12-20 20:13:00,137 | INFO | {"stage": "flag_outliers", "rows_before": 200000, "rows_after": 200000, "removed": 0, "changed": 0, "note": "выбросов=16753"}
+2026-12-20 20:13:00,434 | INFO | Результат сохранён: data\processed\clean_cli2.parquet
+2026-12-20 20:13:00,434 | INFO | Строк: 200000 -> 200000
+2026-12-20 20:13:00,435 | INFO | Журнал JSON: C:\Users\Danya\Desktop\универ\Python\PythonProject\Laba1\docs\step13_pipeline_log.json
