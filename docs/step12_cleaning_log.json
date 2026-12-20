@@ -1,0 +1,74 @@
+[
+  {
+    "stage": "Нормализация имён столбцов",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "нижний регистр, пробелы -> _"
+  },
+  {
+    "stage": "Приведение типов",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "даты -> datetime, числа -> float"
+  },
+  {
+    "stage": "Скрытые пропуски и невозможные даты",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "sentinel-строки -> NA"
+  },
+  {
+    "stage": "Удаление дубликатов",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "полных=0, по obs_id=0"
+  },
+  {
+    "stage": "Нормализация категорий",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "регистр, пробелы, редкие -> other"
+  },
+  {
+    "stage": "Очистка текстовых столбцов",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "разметка, пробелы, пустые -> NA"
+  },
+  {
+    "stage": "Приведение единиц измерения",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "µg/l/ug/l -> mg/l"
+  },
+  {
+    "stage": "Проверка предметных ограничений",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "lat/lon, obs_value>0, даты в будущем"
+  },
+  {
+    "stage": "Флагирование выбросов (IQR + z-score)",
+    "rows_before": 200000,
+    "rows_after": 200000,
+    "removed": 0,
+    "changed": 0,
+    "note": "выбросов=16753"
+  }
+]

@@ -1,0 +1,123 @@
+{
+  "rows": 200000,
+  "columns": 40,
+  "disk_mb": {
+    "before": 14.79,
+    "after": 14.81
+  },
+  "memory_mb": {
+    "before": 126.1,
+    "after": 91.89
+  },
+  "read_sec_median": {
+    "before": 0.0341,
+    "after": 0.0475
+  },
+  "group_sec_median": {
+    "before": 0.0059,
+    "after": 0.0062
+  },
+  "category_columns": 17,
+  "text_unique_stats": {
+    "obs_id": {
+      "nunique": 200000,
+      "unique_fraction": 1.0
+    },
+    "obs_date": {
+      "nunique": 10631,
+      "unique_fraction": 0.0532
+    },
+    "obs_time": {
+      "nunique": 1386,
+      "unique_fraction": 0.0069
+    },
+    "site_id": {
+      "nunique": 3439,
+      "unique_fraction": 0.0172
+    },
+    "site_name": {
+      "nunique": 3393,
+      "unique_fraction": 0.017
+    },
+    "site_country": {
+      "nunique": 28,
+      "unique_fraction": 0.0001
+    },
+    "drainage_region_name": {
+      "nunique": 95,
+      "unique_fraction": 0.0005
+    },
+    "param_code": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "source_param_code": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "param_name": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "source_param_name": {
+      "nunique": 2,
+      "unique_fraction": 0.0
+    },
+    "detection_limit_flag": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "param_form": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "source_param_form": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "unit": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "source_unit": {
+      "nunique": 2,
+      "unique_fraction": 0.0
+    },
+    "source": {
+      "nunique": 2,
+      "unique_fraction": 0.0
+    },
+    "obs_iqr_outlier": {
+      "nunique": 2,
+      "unique_fraction": 0.0
+    },
+    "GEMSTAT_meta_Station_Narrative": {
+      "nunique": 168,
+      "unique_fraction": 0.0008
+    },
+    "GEMSTAT_meta_Parameter_Description": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "GEMSTAT_meta_Analysis_Method_Code": {
+      "nunique": 12,
+      "unique_fraction": 0.0001
+    },
+    "GEMSTAT_meta_Method_Name": {
+      "nunique": 11,
+      "unique_fraction": 0.0001
+    },
+    "GEMSTAT_meta_Method_Description": {
+      "nunique": 4,
+      "unique_fraction": 0.0
+    },
+    "GLORICH_meta_Value_remark_code": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    },
+    "GLORICH_meta_Meaning": {
+      "nunique": 1,
+      "unique_fraction": 0.0
+    }
+  }
+}
