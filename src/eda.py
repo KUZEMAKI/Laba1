@@ -127,3 +127,115 @@ def plot_monthly_series(
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
     return out_path
+
+
+def group_aggregates(
+    df: pd.DataFrame,
+    group_col: str = GROUP_COL,
+    target_col: str = TARGET_COL,
+    rare_threshold: float = 0.01,
+) -> pd.DataFrame:
+    """
+    Агрегаты по группам: число, медиана, среднее, доля пропусков цели.
+    Возвращает таблицу, отсортированную по числу записей по убыванию.
+    """
+    n = len(df)
+    g = df.groupby(group_col, dropna=False)
+    res = g.agg(
+        n=(target_col, "size"),
+        median=(target_col, "median"),
+        mean=(target_col, "mean"),
+        missing=(target_col, lambda s: s.isna().sum()),
+    ).reset_index()
+    res["missing_share"] = (res["missing"] / res["n"]).round(4)
+    res["share"] = (res["n"] / n).round(4)
+    res["is_rare"] = res["share"] < rare_threshold
+    res = res.sort_values("n", ascending=False).reset_index(drop=True)
+    return res
+
+
+def plot_group_bar(
+    agg: pd.DataFrame,
+    group_col: str = GROUP_COL,
+    out_path: str | Path | None = None,
+) -> Path:
+    """Столбчатая диаграмма: число записей по группам, редкие -> «прочие»."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "04_group_bar.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    d = agg.copy()
+    d["group_plot"] = d[group_col].astype(str)
+    rare_mask = d["is_rare"]
+    if rare_mask.any():
+        rare_sum = d.loc[rare_mask, "n"].sum()
+        d = d.loc[~rare_mask, ["group_plot", "n"]].copy()
+        d = pd.concat(
+            [d, pd.DataFrame([{"group_plot": "прочие", "n": rare_sum}])],
+            ignore_index=True,
+        )
+    else:
+        d = d[["group_plot", "n"]].copy()
+
+    d = d.sort_values("n", ascending=False)
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.bar(d["group_plot"], d["n"], color="steelblue")
+    ax.set_xlabel("Группа (страна)")
+    ax.set_ylabel("Число записей")
+    ax.set_title("Число записей по странам (редкие объединены в «прочие»)")
+    ax.tick_params(axis="x", rotation=45)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def pivot_median(
+    df: pd.DataFrame,
+    group_col: str = GROUP_COL,
+    date_col: str = DATE_COL,
+    target_col: str = TARGET_COL,
+) -> pd.DataFrame:
+    """
+    Сводная таблица: строки — группы, столбцы — годы, ячейка — медиана цели.
+    Пустые ячейки остаются NaN (отсутствие записей).
+    """
+    d = df[[group_col, date_col, target_col]].copy()
+    d[date_col] = pd.to_datetime(d[date_col], errors="coerce")
+    d = d.dropna(subset=[date_col])
+    d["year"] = d[date_col].dt.year
+    pv = d.pivot_table(
+        index=group_col,
+        columns="year",
+        values=target_col,
+        aggfunc="median",
+    )
+    return pv
+
+
+def plot_pivot_heatmap(
+    pv: pd.DataFrame,
+    out_path: str | Path | None = None,
+) -> Path:
+    """Тепловая карта сводной таблицы (медиана цели по группам и годам)."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "05_heatmap.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, ax = plt.subplots(figsize=(12, 5.5))
+    im = ax.imshow(pv.values, aspect="auto", cmap="viridis", interpolation="nearest")
+    ax.set_yticks(range(len(pv.index)))
+    ax.set_yticklabels(pv.index.astype(str))
+    ax.set_xticks(range(len(pv.columns)))
+    ax.set_xticklabels([str(c) for c in pv.columns], rotation=90)
+    ax.set_xlabel("Год")
+    ax.set_ylabel("Страна")
+    ax.set_title("Медиана obs_value (DOC) по странам и годам")
+    fig.colorbar(im, ax=ax, label="Медиана obs_value")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
