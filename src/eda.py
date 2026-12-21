@@ -6,6 +6,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 from src import config
@@ -70,7 +71,6 @@ def monthly_series(
     df: pd.DataFrame,
     date_col: str = DATE_COL,
     target_col: str = TARGET_COL,
-    freq: str = "M",
 ) -> pd.DataFrame:
     """
     Ряд по месяцам: число записей, медиана и среднее цели.
@@ -80,7 +80,6 @@ def monthly_series(
     d[date_col] = pd.to_datetime(d[date_col], errors="coerce")
     d = d.dropna(subset=[date_col])
 
-    # Полный календарь от минимальной до максимальной даты
     full_idx = pd.date_range(
         d[date_col].min().to_period("M").to_timestamp(),
         d[date_col].max().to_period("M").to_timestamp(),
@@ -239,3 +238,59 @@ def plot_pivot_heatmap(
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
     return out_path
+
+
+def anomalies_iqr(
+    df: pd.DataFrame,
+    col: str = TARGET_COL,
+) -> tuple[pd.Series, int, tuple[float, float]]:
+    """Правило 1: межквартильный размах (1.5 * IQR)."""
+    s = pd.to_numeric(df[col], errors="coerce")
+    q1, q3 = s.quantile(0.25), s.quantile(0.75)
+    iqr = q3 - q1
+    low, high = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    mask = ((s < low) | (s > high)).fillna(False)
+    return mask, int(mask.sum()), (float(low), float(high))
+
+
+def anomalies_zscore(
+    df: pd.DataFrame,
+    col: str = TARGET_COL,
+    threshold: float = 3.0,
+) -> tuple[pd.Series, int]:
+    """Правило 2: модуль z-оценки больше порога (по умолчанию 3)."""
+    s = pd.to_numeric(df[col], errors="coerce")
+    mean, std = s.mean(), s.std()
+    if std and not np.isnan(std):
+        z = (s - mean) / std
+    else:
+        z = pd.Series(np.nan, index=s.index)
+    mask = (z.abs() > threshold).fillna(False)
+    return mask, int(mask.sum())
+
+
+def compare_anomaly_rules(
+    df: pd.DataFrame,
+    col: str = TARGET_COL,
+    z_threshold: float = 3.0,
+) -> dict:
+    """Сопоставление двух правил аномалий (Таблица 4)."""
+    n = len(df)
+    m_iqr, cnt_iqr, bounds = anomalies_iqr(df, col)
+    m_z, cnt_z = anomalies_zscore(df, col, z_threshold)
+    both = m_iqr & m_z
+    cnt_both = int(both.sum())
+
+    return {
+        "n": n,
+        "iqr_count": cnt_iqr,
+        "iqr_share": round(cnt_iqr / n, 4),
+        "iqr_bounds": bounds,
+        "z_count": cnt_z,
+        "z_share": round(cnt_z / n, 4),
+        "both_count": cnt_both,
+        "both_share": round(cnt_both / n, 4),
+        "mask_iqr": m_iqr,
+        "mask_z": m_z,
+        "mask_both": both,
+    }
