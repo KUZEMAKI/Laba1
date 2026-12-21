@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import time
 from pathlib import Path
 
 import matplotlib
@@ -293,4 +295,56 @@ def compare_anomaly_rules(
         "mask_iqr": m_iqr,
         "mask_z": m_z,
         "mask_both": both,
+    }
+
+
+def mean_loop(values) -> float:
+    """Среднее циклом Python (пропуски NaN пропускаются)."""
+    total = 0.0
+    count = 0
+    for value in values:
+        if not math.isnan(value):
+            total += float(value)
+            count += 1
+    return total / count if count else float("nan")
+
+
+def mean_numpy(values) -> float:
+    """Среднее средствами numpy."""
+    array = np.asarray(values, dtype="float64")
+    return float(np.nanmean(array))
+
+
+def median_seconds(func, values, repeats: int = 3) -> float:
+    """Медиана времени по repeats повторам; первый прогон — разогрев, не входит."""
+    func(values)  # разогрев
+    marks = []
+    for _ in range(repeats):
+        started = time.perf_counter()
+        func(values)
+        marks.append(time.perf_counter() - started)
+    marks.sort()
+    return marks[repeats // 2]
+
+
+def benchmark_loop_vs_numpy(
+    df: pd.DataFrame,
+    col: str = TARGET_COL,
+) -> dict:
+    """Сравнение цикла и numpy на одних и тех же значениях (Таблица 5)."""
+    values = df[col].to_numpy()
+    v_loop = mean_loop(values)
+    v_numpy = mean_numpy(values)
+    assert abs(v_loop - v_numpy) < 1e-9, "Результаты не совпали"
+
+    t_loop = median_seconds(mean_loop, values)
+    t_numpy = median_seconds(mean_numpy, values)
+
+    return {
+        "n_values": len(values),
+        "value_loop": v_loop,
+        "value_numpy": v_numpy,
+        "t_loop": t_loop,
+        "t_numpy": t_numpy,
+        "ratio": t_loop / t_numpy if t_numpy else float("nan"),
     }
