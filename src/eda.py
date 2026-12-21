@@ -316,8 +316,8 @@ def mean_numpy(values) -> float:
 
 
 def median_seconds(func, values, repeats: int = 3) -> float:
-    """Медиана времени по repeats повторам; первый прогон — разогрев, не входит."""
-    func(values)  # разогрев
+    """Медиана времени по repeats повторам; первый прогон — разогрев."""
+    func(values)
     marks = []
     for _ in range(repeats):
         started = time.perf_counter()
@@ -348,3 +348,63 @@ def benchmark_loop_vs_numpy(
         "t_numpy": t_numpy,
         "ratio": t_loop / t_numpy if t_numpy else float("nan"),
     }
+
+
+def plot_target_by_group(
+    df: pd.DataFrame,
+    group_col: str = GROUP_COL,
+    target_col: str = TARGET_COL,
+    out_path: str | Path | None = None,
+    top_n: int = 15,
+) -> Path:
+    """Цель в разрезе групп (boxplot по top-N странам)."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "02_by_group.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    top = df[group_col].value_counts().head(top_n).index
+    data = [
+        pd.to_numeric(df.loc[df[group_col] == g, target_col], errors="coerce").dropna()
+        for g in top
+    ]
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.boxplot(data, vert=True, showfliers=False)
+    ax.set_xticklabels([str(g) for g in top], rotation=45, ha="right")
+    ax.set_xlabel("Группа (страна)")
+    ax.set_ylabel("obs_value (DOC)")
+    ax.set_title("Распределение DOC по странам (top-15, без выбросов)")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def plot_anomalies(
+    df: pd.DataFrame,
+    res: dict,
+    col: str = TARGET_COL,
+    out_path: str | Path | None = None,
+) -> Path:
+    """Отметка аномалий на распределении цели."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "06_anomalies.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    s = pd.to_numeric(df[col], errors="coerce")
+    mask_iqr = res["mask_iqr"].to_numpy()
+    mask_z = res["mask_z"].to_numpy()
+
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    ax.hist(s, bins=60, color="lightsteelblue", label="все значения")
+    ax.hist(s[mask_iqr], bins=60, color="orange", alpha=0.7, label="IQR")
+    ax.hist(s[mask_z], bins=60, color="red", alpha=0.7, label="z > 3")
+    ax.set_xlabel("obs_value (DOC)")
+    ax.set_ylabel("Число записей")
+    ax.set_title("Отметка аномалий на распределении цели")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
