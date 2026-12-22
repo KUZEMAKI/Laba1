@@ -1,4 +1,4 @@
-"""ЛР3, часть 4: сегменты (StandardScaler, KMeans, DBSCAN, локоть и силуэт)."""
+"""ЛР3, часть 4: сегменты (StandardScaler, KMeans, DBSCAN, PCA, интерпретация)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.cluster import DBSCAN, KMeans
+from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
@@ -26,7 +27,7 @@ RANDOM_STATE = 42
 K_MIN = 2
 K_MAX = 10
 K_TABLE_MAX = 8  # в Таблицу 8 попадают k = 2..8
-K_RANGE_CHOICE = (2, 8)  # диапазон для выбора k по силуэту
+K_RANGE_CHOICE = (2, 8)  # диапазон для автовыбора k по силуэту
 
 DBSCAN_SAMPLE_SIZE = 10_000
 DBSCAN_MIN_SAMPLES = 5
@@ -35,6 +36,15 @@ NOISE_MAX = 0.20  # доля шума не больше 20%
 PLOTS_DIR = config.PROJECT_ROOT / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
+CLUSTER_NAMES = {
+    0: "Канадские водные объекты",
+    1: "Крупные страны с непрерывным рядом (западные долготы)",
+    2: "Крупные страны с высокими значениями DOC",
+    3: "Северные станции без площади водосбора",
+    4: "Станции USGS (США)",
+    5: "Подробные описания станций",
+}
+
 
 def load_features() -> pd.DataFrame:
     """Загружает витрину признаков из ЛР3 (Шаг 8)."""
@@ -42,6 +52,16 @@ def load_features() -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(
             f"Не найден {path}. Выполните: poetry run python -m src.features"
+        )
+    return pd.read_parquet(path, engine="pyarrow")
+
+
+def load_clusters() -> pd.DataFrame:
+    """Загружает метки кластеров (obs_id, cluster)."""
+    path = config.PROCESSED_DIR / "clusters.parquet"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Не найден {path}. Выполните: poetry run python -m src.clusters"
         )
     return pd.read_parquet(path, engine="pyarrow")
 
@@ -105,7 +125,7 @@ def dbscan_search(
     max_noise: float = NOISE_MAX,
 ) -> dict:
     """
-    Подбор eps для DBSCAN: кандидаты по квантилям k-расстояний,
+    Подбор eps для DBSCAN: кандидаты по квантилям k-расстояний;
     выбирается eps с долей шума <= max_noise (и >= 2 кластеров, если возможно).
     """
     n = min(sample_size, len(X_scaled))
@@ -246,13 +266,13 @@ def cluster_profile(
     d["_cluster"] = labels
 
     med = features_sample[feature_cols].astype("float64").median()
-    X_base = features_sample[feature_cols].astype("float64").fillna(med)
+    X_base = features_sample[feature_cols].astype("float64").fillna(med).to_numpy()
     overall = pd.Series(scaler.transform(X_base).mean(axis=0), index=feature_cols)
 
     n_total = len(d)
     rows = []
     for cl, part in d.groupby("_cluster"):
-        X_part = part[feature_cols].astype("float64").fillna(med)
+        X_part = part[feature_cols].astype("float64").fillna(med).to_numpy()
         z_mean = pd.Series(scaler.transform(X_part).mean(axis=0), index=feature_cols)
         diff = (z_mean - overall).abs().sort_values(ascending=False)
         top_feats = ", ".join(f"{name} ({diff[name]:+.2f})" for name in diff.index[:3])
@@ -271,6 +291,100 @@ def cluster_profile(
             }
         )
     return pd.DataFrame(rows).sort_values("Кластер").reset_index(drop=True)
+
+
+def cluster_profile_directional(
+    features_sample: pd.DataFrame,
+    labels: np.ndarray,
+    feature_cols: list[str],
+    scaler: StandardScaler,
+) -> pd.DataFrame:
+    """Профиль кластеров с направлением отличий (выше/ниже среднего)."""
+    d = features_sample.copy()
+    d["_cluster"] = labels
+
+    med = features_sample[feature_cols].astype("float64").median()
+    X_base = features_sample[feature_cols].astype("float64").fillna(med).to_numpy()
+    overall = pd.Series(scaler.transform(X_base).mean(axis=0), index=feature_cols)
+
+    n_total = len(d)
+    rows = []
+    for cl, part in d.groupby("_cluster"):
+        X_part = part[feature_cols].astype("float64").fillna(med).to_numpy()
+        z_mean = pd.Series(scaler.transform(X_part).mean(axis=0), index=feature_cols)
+        signed = z_mean - overall
+        order = signed.abs().sort_values(ascending=False).index[:3]
+        parts = []
+        for name in order:
+            val = float(signed[name])
+            direction = "выше среднего" if val > 0 else "ниже среднего"
+            parts.append(f"{name}: {direction} ({val:+.2f})")
+        rows.append(
+            {
+                "Кластер": int(cl),
+                "Записей": len(part),
+                "Доля, %": round(len(part) / n_total * 100.0, 2),
+                "Медиана obs_value": float(
+                    pd.to_numeric(part[TARGET_COL], errors="coerce").median()
+                ),
+                "Среднее obs_value": float(
+                    pd.to_numeric(part[TARGET_COL], errors="coerce").mean()
+                ),
+                "Отличающие признаки": "; ".join(parts),
+            }
+        )
+    return pd.DataFrame(rows).sort_values("Кластер").reset_index(drop=True)
+
+
+def pca_2d_plot(
+    X_scaled: np.ndarray,
+    labels: np.ndarray,
+    out_path: str | Path | None = None,
+) -> dict:
+    """PCA-рисунок (2 компоненты) с долей объяснённой дисперсии."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "lr3_09_pca_clusters.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    pca = PCA(n_components=2, random_state=RANDOM_STATE)
+    comps = pca.fit_transform(X_scaled)
+    var = pca.explained_variance_ratio_
+
+    fig, ax = plt.subplots(figsize=(9, 6))
+    scatter = ax.scatter(
+        comps[:, 0], comps[:, 1], c=labels, cmap="tab10", s=6, alpha=0.6
+    )
+    ax.set_xlabel(f"PC1 ({var[0] * 100:.1f}% дисперсии)")
+    ax.set_ylabel(f"PC2 ({var[1] * 100:.1f}% дисперсии)")
+    ax.set_title("PCA: кластеры KMeans")
+    legend = ax.legend(*scatter.legend_elements(), title="Кластер", loc="best")
+    ax.add_artist(legend)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+    return {
+        "chart": str(out_path),
+        "explained_variance_ratio": [float(v) for v in var],
+        "explained_total": float(var.sum()),
+    }
+
+
+def cluster_country_crosstab(
+    clusters_df: pd.DataFrame,
+    features_df: pd.DataFrame,
+    top_n_countries: int = 8,
+) -> pd.DataFrame:
+    """Сопряжённость «кластер × страна» (по полной витрине)."""
+    d = features_df[[KEY_COL, "site_country"]].merge(
+        clusters_df[[KEY_COL, "cluster"]], on=KEY_COL, how="inner"
+    )
+    top_countries = d["site_country"].value_counts().head(top_n_countries).index
+    d = d[d["site_country"].isin(top_countries)]
+    ct = pd.crosstab(d["cluster"], d["site_country"])
+    ct["Итого"] = ct.sum(axis=1)
+    return ct
 
 
 def print_table_8(
@@ -307,13 +421,16 @@ def print_table_8(
     return t8
 
 
-def print_table_9(profile: pd.DataFrame, names: dict[int, str] | None = None) -> None:
+def print_table_9(
+    profile: pd.DataFrame,
+    names: dict[int, str] | None = None,
+) -> None:
     t = profile.copy()
     if names:
         t.insert(1, "Название", t["Кластер"].map(names).fillna(""))
     t["Медиана obs_value"] = t["Медиана obs_value"].round(3)
     t["Среднее obs_value"] = t["Среднее obs_value"].round(3)
-    print("\n### Таблица 9. Профили кластеров")
+    print("\n### Таблица 9. Паспорт кластеров")
     print(t.to_markdown(index=False))
 
 
@@ -343,8 +460,19 @@ def run_clustering(names: dict[int, str] | None = None) -> dict:
     print(f"Рисунок: {chart}")
 
     model, labels = fit_clusters(X_scaled, k=chosen_k)
-    profile = cluster_profile(sample, labels, feature_cols, scaler)
-    print_table_9(profile, names)
+
+    profile = cluster_profile_directional(sample, labels, feature_cols, scaler)
+    print_table_9(profile, names=names)
+
+    pca_info = pca_2d_plot(X_scaled, labels)
+    print(
+        "PCA: PC1=%.1f%%, PC2=%.1f%%, сумма=%.1f%%"
+        % (
+            pca_info["explained_variance_ratio"][0] * 100,
+            pca_info["explained_variance_ratio"][1] * 100,
+            pca_info["explained_total"] * 100,
+        )
+    )
 
     X_all_scaled = scaler.transform(X[feature_cols].to_numpy())
     all_labels = model.predict(X_all_scaled)
@@ -358,6 +486,10 @@ def run_clustering(names: dict[int, str] | None = None) -> dict:
     clusters_out.to_parquet(out_path, engine="pyarrow", index=False)
     print(f"Метки кластеров сохранены: {out_path}")
 
+    ct = cluster_country_crosstab(clusters_out, features, top_n_countries=8)
+    print("\n### Сопряжённость «кластер × страна»")
+    print(ct.to_markdown())
+
     return {
         "k": chosen_k,
         "table_k": table_k,
@@ -366,12 +498,14 @@ def run_clustering(names: dict[int, str] | None = None) -> dict:
         "profile": profile,
         "clusters_path": str(out_path),
         "chart": str(chart),
+        "pca": pca_info,
+        "crosstab": ct,
         "feature_cols": feature_cols,
     }
 
 
 def main() -> None:
-    run_clustering()
+    run_clustering(names=CLUSTER_NAMES)
 
 
 if __name__ == "__main__":
