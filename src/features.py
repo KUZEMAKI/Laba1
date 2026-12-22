@@ -17,7 +17,6 @@ TARGET_COL = "obs_value"
 DATE_COL = "obs_date"
 GROUP_COL = "site_country"
 
-# текстовые столбцы GRQA (имена после очистки ЛР1 — в нижнем регистре)
 TEXT_COLS = [
     "site_name",
     "gemstat_meta_station_narrative",
@@ -68,7 +67,6 @@ STOP_WORDS = {
     "в",
 }
 
-# Регулярные выражения предметной области (водный мониторинг DOC)
 RE_CONCENTRATION = re.compile(
     r"\d+(?:[.,]\d+)?\s?(?:mg\s*/\s*l|mg\s*l-1|µg\s*/\s*l|ug\s*/\s*l|ppm)",
     re.IGNORECASE,
@@ -252,24 +250,37 @@ def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
     """Собирает витрину признаков (ключ + цель + признаки)."""
     out = pd.DataFrame(index=df.index)
 
-    # ключ и цель
     out["obs_id"] = df["obs_id"].astype("string")
     out["obs_value"] = pd.to_numeric(df[TARGET_COL], errors="coerce")
 
-    # дата
     d = pd.to_datetime(df[DATE_COL], errors="coerce")
     out["year"] = d.dt.year.astype("float32")
     out["month"] = d.dt.month.astype("float32")
-    out["day_of_week"] = d.dt.dayofweek.astype("float32")
-    out["is_weekend"] = (d.dt.dayofweek >= 5).astype("float32")
+    out["day_of_week"] = d.dt.day_of_week.astype("float32")
+    out["is_weekend"] = (d.dt.day_of_week >= 5).astype("float32")
     out["days_from_start"] = (d - d.min()).dt.days.astype("float32")
+    out["quarter"] = d.dt.quarter.astype("float32")
+    out["day_of_month"] = d.dt.day.astype("float32")
 
-    # география
+    if "obs_time" in df.columns:
+        t = df["obs_time"].astype("string")
+        out["obs_time_missing"] = (
+            t.isna() | (t.str.strip() == "") | (t.str.lower() == "nan")
+        ).astype("int8")
+        hour = t.str.extract(r"^(\d{1,2}):")[0]
+        out["hour"] = pd.to_numeric(hour, errors="coerce").astype("float32")
+
     for col in ["lat_wgs84", "lon_wgs84", "upstream_basin_area"]:
         if col in df.columns:
             out[col] = pd.to_numeric(df[col], errors="coerce").astype("float64")
 
-    # категории и частотное кодирование
+    if "upstream_basin_area" in df.columns:
+        out["basin_area_missing"] = df["upstream_basin_area"].isna().astype("int8")
+
+    for col in ["site_ts_availability", "site_ts_continuity"]:
+        if col in df.columns:
+            out[col] = pd.to_numeric(df[col], errors="coerce").astype("float32")
+
     country = df[GROUP_COL].astype("string")
     out["site_country"] = country
     freq_country = country.value_counts(normalize=True)
@@ -279,6 +290,11 @@ def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
         site = df["site_id"].astype("string")
         freq_site = site.value_counts(normalize=True)
         out["site_freq"] = site.map(freq_site).astype("float32")
+
+    if "drainage_region_name" in df.columns:
+        region = df["drainage_region_name"].astype("string")
+        freq_region = region.value_counts(normalize=True)
+        out["drainage_region_freq"] = region.map(freq_region).astype("float32")
 
     for name, value in [
         ("is_mexico", "mexico"),
@@ -291,7 +307,6 @@ def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
         if cat_col in df.columns:
             out[cat_col] = df[cat_col].astype("string")
 
-    # агрегаты по группе (без целевой переменной)
     g = df.groupby(GROUP_COL, dropna=False)
     out["group_count"] = country.map(g.size()).astype("float32")
 
@@ -309,7 +324,6 @@ def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
             pd.to_numeric(df["lon_wgs84"], errors="coerce") - med_lon
         ).astype("float64")
 
-    # текст
     texts = build_text_series(df)
     cleaned = texts.map(clean_text)
     out["text_len"] = texts.str.len().fillna(0).astype("int32")
@@ -324,6 +338,13 @@ def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
         out[f"has_{w}"] = cleaned.str.contains(
             rf"\b{w}\b", regex=True, na=False
         ).astype("int8")
+
+    out["text_has_digit"] = texts.str.contains(r"\d", regex=True, na=False).astype(
+        "int8"
+    )
+    out["text_has_paren"] = texts.str.contains(r"[()]", regex=True, na=False).astype(
+        "int8"
+    )
 
     return out
 
@@ -380,9 +401,26 @@ FEATURE_DESCRIPTIONS = {
     "day_of_week": ("float32", "дата", "день недели obs_date", "да"),
     "is_weekend": ("float32", "дата", "флаг выходного", "да"),
     "days_from_start": ("float32", "дата", "дней от начала наблюдений", "да"),
+    "quarter": ("float32", "дата", "квартал obs_date", "да"),
+    "day_of_month": ("float32", "дата", "день месяца obs_date", "да"),
+    "obs_time_missing": ("int8", "дата", "пропуск времени наблюдения", "да"),
+    "hour": ("float32", "дата", "час из obs_time", "да"),
     "lat_wgs84": ("float64", "география", "широта", "да"),
     "lon_wgs84": ("float64", "география", "долгота", "да"),
     "upstream_basin_area": ("float64", "география", "площадь водосбора", "да"),
+    "basin_area_missing": ("int8", "география", "пропуск площади водосбора", "да"),
+    "site_ts_availability": (
+        "float32",
+        "агрегат группы",
+        "доступность временного ряда створа",
+        "да",
+    ),
+    "site_ts_continuity": (
+        "float32",
+        "агрегат группы",
+        "непрерывность временного ряда створа",
+        "да",
+    ),
     "site_country": (
         "string",
         "категория",
@@ -391,6 +429,7 @@ FEATURE_DESCRIPTIONS = {
     ),
     "country_freq": ("float32", "категория", "доля записей страны", "да"),
     "site_freq": ("float32", "категория", "доля записей створа", "да"),
+    "drainage_region_freq": ("float32", "категория", "доля записей бассейна", "да"),
     "is_mexico": ("float32", "категория", "флаг Мексики", "да"),
     "is_usa": ("float32", "категория", "флаг США", "да"),
     "is_canada": ("float32", "категория", "флаг Канады", "да"),
@@ -427,6 +466,8 @@ FEATURE_DESCRIPTIONS = {
     "has_quality": ("int8", "текст", "есть слово quality", "да"),
     "has_bridge": ("int8", "текст", "есть слово bridge", "да"),
     "has_usgs": ("int8", "текст", "есть слово usgs", "да"),
+    "text_has_digit": ("int8", "текст", "есть цифры в тексте", "да"),
+    "text_has_paren": ("int8", "текст", "есть скобки в тексте", "да"),
 }
 
 
@@ -487,3 +528,94 @@ def save_feature_table(df: pd.DataFrame) -> dict:
         "dropped": dropped,
         "shape": selected.shape,
     }
+
+
+def _source_of(col: str) -> str:
+    d = FEATURE_DESCRIPTIONS.get(col)
+    return d[1] if d else "—"
+
+
+def feature_composition(
+    selected: pd.DataFrame,
+    dropped: list[tuple[str, str]],
+) -> pd.DataFrame:
+    """Состав витрины по источникам (Таблица 7)."""
+    selected_features = [
+        c for c in selected.columns if c not in ("obs_id", "obs_value")
+    ]
+    source_groups = {
+        "Категории": "категория",
+        "Дата": "дата",
+        "Агрегаты по группе": "агрегат группы",
+        "Текст": "текст",
+        "Исходные числовые": "география",
+    }
+
+    rows = []
+    for label, src in source_groups.items():
+        cols = [c for c in selected_features if _source_of(c) == src]
+        examples = ", ".join(cols[:3]) if cols else "—"
+        drop_cols = [c for c, _ in dropped if _source_of(c) == src]
+        if drop_cols:
+            drop_str = f"{len(drop_cols)}: {', '.join(drop_cols[:5])}"
+            if len(drop_cols) > 5:
+                drop_str += ", …"
+        else:
+            drop_str = "0"
+        rows.append(
+            {
+                "Источник": label,
+                "Колонок": len(cols),
+                "Примеры": examples,
+                "Отброшено при отборе": drop_str,
+            }
+        )
+
+    rows.append(
+        {
+            "Источник": "Итого",
+            "Колонок": len(selected_features),
+            "Примеры": "—",
+            "Отброшено при отборе": str(len(dropped)),
+        }
+    )
+    return pd.DataFrame(rows)
+
+
+def print_table_7(
+    selected: pd.DataFrame,
+    dropped: list[tuple[str, str]],
+) -> pd.DataFrame:
+    """Печатает Таблицу 7 в markdown."""
+    t7 = feature_composition(selected, dropped)
+    print("\n### Таблица 7. Состав витрины (признаков без ключа и цели)")
+    print(t7.to_markdown(index=False))
+    return t7
+
+
+def main() -> None:
+    """Команда python -m src.features: читает clean.parquet, пишет features.parquet и FEATURES.md."""
+    df = load_clean()
+    print("=== Витрина признаков (src.features) ===")
+    print(f"Строк: {len(df)}, столбцов: {df.shape[1]}")
+
+    res = save_feature_table(df)
+    selected = pd.read_parquet(res["features_path"], engine="pyarrow")
+
+    print(f"Форма витрины: {res['shape']}")
+    print(f"Признаков (без obs_id и obs_value): {res['n_features']}")
+    print(f"Файл: {res['features_path']}")
+    print(f"Паспорт: {res['features_md']}")
+
+    print("\nОтброшенные столбцы:")
+    if res["dropped"]:
+        for name, reason in res["dropped"]:
+            print(f"  - {name}: {reason}")
+    else:
+        print("  (нет)")
+
+    print_table_7(selected, res["dropped"])
+
+
+if __name__ == "__main__":
+    main()
