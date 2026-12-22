@@ -205,3 +205,146 @@ def hypothesis_3_proportions(
         "z_stat": float(zstat),
         "p_value": float(pval),
     }
+
+
+def corr_matrices(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Матрицы корреляций Пирсона и Спирмена по числовым столбцам."""
+    numeric_cols = [
+        c
+        for c in df.select_dtypes(include=[np.number]).columns.tolist()
+        if df[c].nunique(dropna=True) > 1
+    ]
+    pearson = df[numeric_cols].corr(method="pearson")
+    spearman = df[numeric_cols].corr(method="spearman")
+    diff = pearson - spearman
+    return pearson, spearman, diff
+
+
+def max_corr_discrepancy(
+    pearson: pd.DataFrame,
+    spearman: pd.DataFrame,
+    diff: pd.DataFrame,
+) -> dict:
+    """Пара с наибольшим расхождением Пирсона и Спирмена."""
+    d = diff.abs().copy()
+    for c in d.columns:
+        d.loc[c, c] = np.nan
+    stack = d.stack()
+    a, b = stack.idxmax()
+    return {
+        "col_a": a,
+        "col_b": b,
+        "pearson": float(pearson.loc[a, b]),
+        "spearman": float(spearman.loc[a, b]),
+        "diff": float(diff.loc[a, b]),
+    }
+
+
+def plot_corr_diff_heatmap(
+    diff: pd.DataFrame,
+    out_path: str | Path | None = None,
+) -> Path:
+    """Тепловая карта разности корреляций Пирсона и Спирмена."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "lr3_02_corr_diff.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, ax = plt.subplots(figsize=(9, 7))
+    im = ax.imshow(diff.values, cmap="coolwarm", vmin=-1, vmax=1)
+    ax.set_xticks(range(len(diff.columns)))
+    ax.set_xticklabels(diff.columns, rotation=45, ha="right")
+    ax.set_yticks(range(len(diff.index)))
+    ax.set_yticklabels(diff.index)
+    ax.set_title("Разность корреляций: Пирсон − Спирмен")
+    fig.colorbar(im, ax=ax, label="Пирсон − Спирмен")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def simpson_analysis(
+    df: pd.DataFrame,
+    flag_col: str = "is_outlier",
+    group_col: str = GROUP_COL,
+    target_col: str = TARGET_COL,
+    min_group: int = 30,
+) -> dict:
+    """
+    Проверка парадокса Симпсона: бинарный признак × цель × группа.
+    Возвращает общую разность медиан и разности по группам.
+    """
+    d = df[[flag_col, group_col, target_col]].copy()
+    if d[flag_col].dtype == bool:
+        flag = d[flag_col]
+    else:
+        flag = pd.to_numeric(d[flag_col], errors="coerce").fillna(0).astype(bool)
+    d["_flag"] = flag
+
+    overall = d.groupby("_flag")[target_col].median()
+    overall_diff = float(overall.get(True, np.nan) - overall.get(False, np.nan))
+
+    rows = []
+    for g, part in d.groupby(group_col):
+        p = part.groupby("_flag")[target_col].median()
+        if True in p.index and False in p.index:
+            n_true = int((part["_flag"] == True).sum())
+            n_false = int((part["_flag"] == False).sum())
+            if n_true >= min_group and n_false >= min_group:
+                rows.append(
+                    {
+                        "group": g,
+                        "diff_median": float(p[True] - p[False]),
+                        "n_true": n_true,
+                        "n_false": n_false,
+                    }
+                )
+
+    group_diffs = (
+        pd.DataFrame(rows).sort_values("diff_median") if rows else pd.DataFrame()
+    )
+    sign_flip = (
+        bool((group_diffs["diff_median"] * overall_diff < 0).any())
+        if overall_diff != 0 and not group_diffs.empty
+        else False
+    )
+
+    return {
+        "overall_diff": overall_diff,
+        "overall_true": float(overall.get(True, np.nan)),
+        "overall_false": float(overall.get(False, np.nan)),
+        "group_diffs": group_diffs,
+        "sign_flip": sign_flip,
+    }
+
+
+def plot_simpson(
+    res: dict,
+    out_path: str | Path | None = None,
+) -> Path:
+    """Общая и групповые разности медиан на одном рисунке."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "lr3_03_simpson.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    gd = res["group_diffs"]
+    fig, ax = plt.subplots(figsize=(11, 5))
+    ax.bar(gd["group"], gd["diff_median"], color="steelblue")
+    ax.axhline(
+        res["overall_diff"],
+        color="red",
+        linestyle="--",
+        label=f"Общая разность = {res['overall_diff']:.3f}",
+    )
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set_xlabel("Группа (страна)")
+    ax.set_ylabel("Разность медиан: True − False")
+    ax.set_title("Проверка парадокса Симпсона: общая и групповые разности")
+    ax.tick_params(axis="x", rotation=45)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
