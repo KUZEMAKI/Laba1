@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -20,9 +22,6 @@ TEXT_COLS = [
     "site_name",
     "gemstat_meta_station_narrative",
 ]
-
-PLOTS_DIR = config.PROJECT_ROOT / "plots"
-PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 TOKEN_RE = re.compile(r"[a-zа-я]+")
 STOP_WORDS = {
@@ -126,6 +125,15 @@ def extract_entities(text: str) -> dict:
     }
 
 
+def entities_summary(texts: pd.Series) -> pd.DataFrame:
+    """Сводка по сущностям из регулярных выражений (число True/False)."""
+    ent_df = pd.DataFrame(
+        texts.map(extract_entities).tolist(),
+        index=texts.index,
+    )
+    return ent_df.apply(lambda col: col.value_counts()).fillna(0).astype(int)
+
+
 def freq_and_bigrams(texts, top_n: int = 30) -> dict:
     """Частотный словарь и топ биграмм."""
     words_counter: Counter = Counter()
@@ -133,7 +141,7 @@ def freq_and_bigrams(texts, top_n: int = 30) -> dict:
     for text in texts:
         toks = tokenize(text)
         words_counter.update(toks)
-        bigrams_counter.update(zip(toks, toks[1:]))
+        bigrams_counter.update(itertools.pairwise(toks))
     return {
         "top_words": words_counter.most_common(top_n),
         "top_bigrams": [
@@ -172,7 +180,10 @@ def word_share_by_year(
 ) -> pd.DataFrame:
     """Доля записей по годам, где встречается каждое из выбранных слов."""
     d = pd.DataFrame(
-        {"text": texts, "date": pd.to_datetime(df[date_col], errors="coerce")}
+        {
+            "text": texts,
+            "date": pd.to_datetime(df[date_col], errors="coerce"),
+        }
     )
     d = d.dropna(subset=["date"])
     d["year"] = d["date"].dt.year
@@ -232,10 +243,247 @@ def tfidf_characteristic_words(
     return res
 
 
-def entities_summary(texts: pd.Series) -> pd.DataFrame:
-    """Сводка по сущностям из регулярных выражений (число True/False)."""
-    ent_df = pd.DataFrame(
-        texts.map(extract_entities).tolist(),
-        index=texts.index,
-    )
-    return ent_df.apply(lambda col: col.value_counts()).fillna(0).astype(int)
+# ---------------------------------------------------------------------------
+# Витрина признаков (features.parquet, FEATURES.md)
+# ---------------------------------------------------------------------------
+
+
+def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Собирает витрину признаков (ключ + цель + признаки)."""
+    out = pd.DataFrame(index=df.index)
+
+    # ключ и цель
+    out["obs_id"] = df["obs_id"].astype("string")
+    out["obs_value"] = pd.to_numeric(df[TARGET_COL], errors="coerce")
+
+    # дата
+    d = pd.to_datetime(df[DATE_COL], errors="coerce")
+    out["year"] = d.dt.year.astype("float32")
+    out["month"] = d.dt.month.astype("float32")
+    out["day_of_week"] = d.dt.dayofweek.astype("float32")
+    out["is_weekend"] = (d.dt.dayofweek >= 5).astype("float32")
+    out["days_from_start"] = (d - d.min()).dt.days.astype("float32")
+
+    # география
+    for col in ["lat_wgs84", "lon_wgs84", "upstream_basin_area"]:
+        if col in df.columns:
+            out[col] = pd.to_numeric(df[col], errors="coerce").astype("float64")
+
+    # категории и частотное кодирование
+    country = df[GROUP_COL].astype("string")
+    out["site_country"] = country
+    freq_country = country.value_counts(normalize=True)
+    out["country_freq"] = country.map(freq_country).astype("float32")
+
+    if "site_id" in df.columns:
+        site = df["site_id"].astype("string")
+        freq_site = site.value_counts(normalize=True)
+        out["site_freq"] = site.map(freq_site).astype("float32")
+
+    for name, value in [
+        ("is_mexico", "mexico"),
+        ("is_usa", "united states of america (the)"),
+        ("is_canada", "canada"),
+    ]:
+        out[name] = (country == value).astype("float32")
+
+    for cat_col in ["filtration", "detection_limit_flag", "param_form"]:
+        if cat_col in df.columns:
+            out[cat_col] = df[cat_col].astype("string")
+
+    # агрегаты по группе (без целевой переменной)
+    g = df.groupby(GROUP_COL, dropna=False)
+    out["group_count"] = country.map(g.size()).astype("float32")
+
+    if "lat_wgs84" in df.columns:
+        med_lat = g["lat_wgs84"].transform("median")
+        out["group_median_lat"] = med_lat.astype("float64")
+        out["lat_minus_group_median"] = (
+            pd.to_numeric(df["lat_wgs84"], errors="coerce") - med_lat
+        ).astype("float64")
+
+    if "lon_wgs84" in df.columns:
+        med_lon = g["lon_wgs84"].transform("median")
+        out["group_median_lon"] = med_lon.astype("float64")
+        out["lon_minus_group_median"] = (
+            pd.to_numeric(df["lon_wgs84"], errors="coerce") - med_lon
+        ).astype("float64")
+
+    # текст
+    texts = build_text_series(df)
+    cleaned = texts.map(clean_text)
+    out["text_len"] = texts.str.len().fillna(0).astype("int32")
+    out["word_count"] = cleaned.str.split().str.len().fillna(0).astype("int32")
+
+    ent = pd.DataFrame(texts.map(extract_entities).tolist(), index=texts.index)
+    out["has_concentration"] = ent["has_concentration"].astype("int8")
+    out["has_water_object"] = ent["has_water_object"].astype("int8")
+    out["has_year_or_code"] = ent["has_year_or_code"].astype("int8")
+
+    for w in ["water", "rio", "quality", "bridge", "usgs"]:
+        out[f"has_{w}"] = cleaned.str.contains(
+            rf"\b{w}\b", regex=True, na=False
+        ).astype("int8")
+
+    return out
+
+
+def select_features(
+    table: pd.DataFrame,
+    key_col: str = "obs_id",
+    target_col: str = TARGET_COL,
+    max_constant_share: float = 0.95,
+    max_corr: float = 0.9,
+) -> tuple[pd.DataFrame, list[tuple[str, str]]]:
+    """Отбор: убрать почти постоянные (>95%) и пары с |corr| > 0.9."""
+    feature_cols = [c for c in table.columns if c not in (key_col, target_col)]
+    dropped: list[tuple[str, str]] = []
+    kept: list[str] = []
+
+    for c in feature_cols:
+        vc = table[c].value_counts(dropna=False)
+        top_share = float(vc.iloc[0]) / len(table) if len(vc) else 1.0
+        if top_share >= max_constant_share or len(vc) <= 1:
+            dropped.append((c, f"почти постоянный ({top_share:.1%})"))
+        else:
+            kept.append(c)
+
+    numeric = table[kept].select_dtypes(include=[np.number])
+    corr = numeric.corr().abs()
+
+    pairs = []
+    cols = list(numeric.columns)
+    for i in range(len(cols)):
+        for j in range(i + 1, len(cols)):
+            v = corr.loc[cols[i], cols[j]]
+            if pd.notna(v) and v > max_corr:
+                pairs.append((float(v), cols[i], cols[j]))
+    pairs.sort(reverse=True)
+
+    kept_set = set(kept)
+    for v, a, b in pairs:
+        if a in kept_set and b in kept_set:
+            kept_set.discard(b)
+            dropped.append((b, f"сильно коррелирует с {a} (|r|={v:.2f})"))
+
+    selected_cols = [
+        c for c in table.columns if c in (key_col, target_col) or c in kept_set
+    ]
+    return table[selected_cols].copy(), dropped
+
+
+FEATURE_DESCRIPTIONS = {
+    "obs_id": ("string", "идентификатор записи", "ключ, не признак", "нет"),
+    "obs_value": ("float", "целевая переменная (DOC)", "цель", "цель"),
+    "year": ("float32", "дата", "год obs_date", "да"),
+    "month": ("float32", "дата", "месяц obs_date", "да"),
+    "day_of_week": ("float32", "дата", "день недели obs_date", "да"),
+    "is_weekend": ("float32", "дата", "флаг выходного", "да"),
+    "days_from_start": ("float32", "дата", "дней от начала наблюдений", "да"),
+    "lat_wgs84": ("float64", "география", "широта", "да"),
+    "lon_wgs84": ("float64", "география", "долгота", "да"),
+    "upstream_basin_area": ("float64", "география", "площадь водосбора", "да"),
+    "site_country": (
+        "string",
+        "категория",
+        "страна (one-hot в Pipeline)",
+        "да (one-hot)",
+    ),
+    "country_freq": ("float32", "категория", "доля записей страны", "да"),
+    "site_freq": ("float32", "категория", "доля записей створа", "да"),
+    "is_mexico": ("float32", "категория", "флаг Мексики", "да"),
+    "is_usa": ("float32", "категория", "флаг США", "да"),
+    "is_canada": ("float32", "категория", "флаг Канады", "да"),
+    "filtration": ("string", "категория", "признак фильтрации", "да (one-hot)"),
+    "detection_limit_flag": (
+        "string",
+        "категория",
+        "флаг предела обнаружения",
+        "да (one-hot)",
+    ),
+    "param_form": ("string", "категория", "форма показателя", "да (one-hot)"),
+    "group_count": ("float32", "агрегат группы", "число записей страны", "да"),
+    "group_median_lat": ("float64", "агрегат группы", "медиана широты в стране", "да"),
+    "lat_minus_group_median": (
+        "float64",
+        "агрегат группы",
+        "отклонение широты от медианы страны",
+        "да",
+    ),
+    "group_median_lon": ("float64", "агрегат группы", "медиана долготы в стране", "да"),
+    "lon_minus_group_median": (
+        "float64",
+        "агрегат группы",
+        "отклонение долготы от медианы страны",
+        "да",
+    ),
+    "text_len": ("int32", "текст", "длина строки (символы)", "да"),
+    "word_count": ("int32", "текст", "число слов", "да"),
+    "has_concentration": ("int8", "текст", "найдена концентрация с единицами", "да"),
+    "has_water_object": ("int8", "текст", "найден водный объект", "да"),
+    "has_year_or_code": ("int8", "текст", "найден год/код", "да"),
+    "has_water": ("int8", "текст", "есть слово water", "да"),
+    "has_rio": ("int8", "текст", "есть слово rio", "да"),
+    "has_quality": ("int8", "текст", "есть слово quality", "да"),
+    "has_bridge": ("int8", "текст", "есть слово bridge", "да"),
+    "has_usgs": ("int8", "текст", "есть слово usgs", "да"),
+}
+
+
+def write_features_md(
+    selected: pd.DataFrame,
+    dropped: list[tuple[str, str]],
+    path: Path | None = None,
+) -> Path:
+    """Генерирует FEATURES.md по витрине и отброшенным столбцам."""
+    if path is None:
+        path = config.PROJECT_ROOT / "FEATURES.md"
+    path = Path(path)
+
+    feature_cols = [c for c in selected.columns if c not in ("obs_id", "obs_value")]
+    lines = [
+        "# Витрина признаков (features.parquet)",
+        "",
+        f"Ключ: `obs_id`. Цель: `obs_value`. Признаков после отбора: **{len(feature_cols)}**.",
+        "",
+        "| Колонка | Тип | Источник | Как получена | Модель |",
+        "|---|---|---|---|---|",
+    ]
+    for c in selected.columns:
+        dtype, source, how, use = FEATURE_DESCRIPTIONS.get(
+            c, (str(selected[c].dtype), "—", "—", "—")
+        )
+        lines.append(f"| {c} | {dtype} | {source} | {how} | {use} |")
+
+    lines += ["", "## Отброшенные столбцы", ""]
+    if dropped:
+        lines += ["| Колонка | Причина |", "|---|---|"]
+        for c, reason in dropped:
+            lines.append(f"| {c} | {reason} |")
+    else:
+        lines.append("Отброшенных столбцов нет.")
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def save_feature_table(df: pd.DataFrame) -> dict:
+    """Собирает, отбирает, сохраняет features.parquet и FEATURES.md."""
+    table = build_feature_table(df)
+    selected, dropped = select_features(table)
+
+    out_path = config.PROCESSED_DIR / "features.parquet"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    selected.to_parquet(out_path, engine="pyarrow", compression="snappy", index=False)
+
+    md_path = write_features_md(selected, dropped)
+    feature_cols = [c for c in selected.columns if c not in ("obs_id", "obs_value")]
+
+    return {
+        "features_path": str(out_path),
+        "features_md": str(md_path),
+        "n_features": len(feature_cols),
+        "feature_cols": feature_cols,
+        "dropped": dropped,
+        "shape": selected.shape,
+    }
