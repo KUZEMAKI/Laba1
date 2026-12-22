@@ -1,4 +1,4 @@
-"""ЛР3, часть 2: временной ряд (сглаживание, декомпозиция, аномалии, переломы, ACF)."""
+"""ЛР3, часть 2: временной ряд (сглаживание, декомпозиция, аномалии, переломы, ACF, прогноз)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.stattools import acf
@@ -16,6 +17,8 @@ from src import config
 
 DATE_COL = "obs_date"
 TARGET_COL = "obs_value"
+GROUP_COL = "site_country"
+
 PERIOD = 12  # месяц -> годовая сезонность
 WINDOW = 12  # окно скользящего среднего (12 месяцев = 1 год)
 ALPHA = 0.3  # параметр экспоненциального сглаживания
@@ -78,7 +81,10 @@ def plot_smoothed(
 
     fig, ax = plt.subplots(figsize=(12, 5))
     ax.plot(
-        smooth_df.index, smooth_df["series"], color="lightgray", label="Исходный ряд"
+        smooth_df.index,
+        smooth_df["series"],
+        color="lightgray",
+        label="Исходный ряд",
     )
     ax.plot(
         smooth_df.index,
@@ -104,11 +110,13 @@ def plot_smoothed(
 
 def decompose(series: pd.Series, period: int = PERIOD):
     """Аддитивная декомпозиция ряда (period=12)."""
-    parts = seasonal_decompose(series, model="additive", period=period)
-    return parts
+    return seasonal_decompose(series, model="additive", period=period)
 
 
-def plot_decomposition(parts, out_path: str | Path | None = None) -> Path:
+def plot_decomposition(
+    parts,
+    out_path: str | Path | None = None,
+) -> Path:
     """Рисунок декомпозиции (тренд, сезонность, остаток)."""
     if out_path is None:
         out_path = PLOTS_DIR / "lr3_05_decomposition.png"
@@ -151,7 +159,11 @@ def residual_outliers(parts, k: float = 3.0) -> dict:
     }
 
 
-def change_points(series: pd.Series, w: int = WINDOW, top: int = 3) -> list[dict]:
+def change_points(
+    series: pd.Series,
+    w: int = WINDOW,
+    top: int = 3,
+) -> list[dict]:
     """Кандидаты в точки перелома: сравнение средних до/после окна w."""
     vals = series.to_numpy(dtype="float64")
     idx = series.index
@@ -190,3 +202,181 @@ def acf_no_trend(series: pd.Series, nlags: int = LAGS) -> dict:
         "best_acf": best_val,
         "all_acf": values.tolist(),
     }
+
+
+def build_group_indices(
+    df: pd.DataFrame,
+    groups: list[str],
+    group_col: str = GROUP_COL,
+    date_col: str = DATE_COL,
+    target_col: str = TARGET_COL,
+    agg: str = "count",
+    base_periods: int = 4,
+) -> pd.DataFrame:
+    """
+    Индекс по группам: значение периода / среднее первых base_periods
+    периодов * 100. Если первые периоды нулевые, база берётся по первым
+    ненулевым значениям.
+    """
+    d = df[[group_col, date_col, target_col]].copy()
+    d[date_col] = pd.to_datetime(d[date_col], errors="coerce")
+    d = d.dropna(subset=[date_col])
+    d = d[d[group_col].isin(groups)]
+
+    full_idx = pd.date_range(
+        d[date_col].min().to_period("M").to_timestamp(),
+        d[date_col].max().to_period("M").to_timestamp(),
+        freq="MS",
+    )
+
+    out = {}
+    for g, part in d.groupby(group_col):
+        s_part = part.set_index(date_col).resample("MS")
+        if agg == "count":
+            ser = s_part.size()
+        else:
+            ser = s_part[target_col].median()
+        ser = ser.reindex(full_idx, fill_value=0)
+
+        base = ser.iloc[:base_periods].mean()
+        if base == 0 or np.isnan(base):
+            nonzero = ser[ser > 0]
+            base = nonzero.iloc[:base_periods].mean() if len(nonzero) else np.nan
+        if base and not np.isnan(base) and base != 0:
+            out[g] = ser / base * 100.0
+
+    res = pd.DataFrame(out)
+    res.index.name = "period"
+    return res
+
+
+def plot_group_indices(
+    index_df: pd.DataFrame,
+    out_path: str | Path | None = None,
+) -> Path:
+    """Рисунок: индексы групп по месяцам."""
+    if out_path is None:
+        out_path = PLOTS_DIR / "lr3_06_group_indices.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, ax = plt.subplots(figsize=(12, 5))
+    for col in index_df.columns:
+        ax.plot(index_df.index, index_df[col], label=str(col))
+    ax.axhline(100, color="black", linewidth=0.8, linestyle="--")
+    ax.set_xlabel("Период (месяц)")
+    ax.set_ylabel("Индекс (100 = среднее первых 4 периодов)")
+    ax.set_title("Сравнение групп по индексу")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def naive_forecasts(
+    series: pd.Series,
+    h: int = 6,
+    season: int = PERIOD,
+    k: int = 4,
+) -> tuple[pd.Series, dict[str, np.ndarray]]:
+    """Три наивных прогноза на хвосте h: last, seasonal, mean_k."""
+    train, tail = series.iloc[:-h], series.iloc[-h:]
+    last = np.repeat(train.iloc[-1], h)
+    seasonal = train.iloc[-season:].to_numpy()[:h]
+    mean_k = np.repeat(train.iloc[-k:].mean(), h)
+    return tail, {"last": last, "seasonal": seasonal, "mean_k": mean_k}
+
+
+def mae(fact, pred) -> float:
+    """Средний модуль ошибки."""
+    f = np.asarray(fact, dtype="float64")
+    p = np.asarray(pred, dtype="float64")
+    return float(np.mean(np.abs(f - p)))
+
+
+def mape(fact, pred) -> float:
+    """Средняя относительная ошибка в процентах; nan, если в факте есть нули."""
+    f = np.asarray(fact, dtype="float64")
+    p = np.asarray(pred, dtype="float64")
+    if np.any(f == 0):
+        return float("nan")
+    return float(np.mean(np.abs((f - p) / f)) * 100.0)
+
+
+def evaluate_naive(
+    series: pd.Series,
+    h: int = 6,
+    season: int = PERIOD,
+    k: int = 4,
+) -> dict:
+    """MAE и MAPE для трёх наивных правил + информация о хвосте."""
+    tail, preds = naive_forecasts(series, h=h, season=season, k=k)
+    rows = []
+    for name, pred in preds.items():
+        rows.append(
+            {
+                "rule": name,
+                "mae": mae(tail, pred),
+                "mape": mape(tail, pred),
+                "pred": [float(x) for x in pred],
+            }
+        )
+    return {
+        "h": h,
+        "season": season,
+        "k": k,
+        "tail_periods": [p.strftime("%Y-%m") for p in tail.index],
+        "tail_values": [float(x) for x in tail.to_numpy()],
+        "has_zeros_in_tail": bool(np.any(tail.to_numpy() == 0)),
+        "rows": rows,
+    }
+
+
+def plot_naive_forecast(
+    series: pd.Series,
+    h: int = 6,
+    season: int = PERIOD,
+    k: int = 4,
+    context: int = 36,
+    out_path: str | Path | None = None,
+) -> Path:
+    """
+    Рисунок: фрагмент ряда, отложенный хвост и три наивных прогноза.
+    context — сколько последних периодов показать на рисунке.
+    """
+    if out_path is None:
+        out_path = PLOTS_DIR / "lr3_07_naive_forecast.png"
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    tail, preds = naive_forecasts(series, h=h, season=season, k=k)
+    start = max(0, len(series) - context)
+    ctx = series.iloc[start:]
+
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.plot(ctx.index, ctx.values, color="black", label="Ряд (фрагмент)")
+    ax.plot(
+        tail.index,
+        tail.values,
+        color="red",
+        marker="o",
+        linewidth=2,
+        label=f"Хвост (h={h})",
+    )
+    for name, pred in preds.items():
+        ax.plot(
+            tail.index,
+            pred,
+            marker="o",
+            linestyle="--",
+            label=f"Прогноз: {name}",
+        )
+    ax.set_xlabel("Период")
+    ax.set_ylabel("Число записей")
+    ax.set_title("Наивные прогнозы на отложенном хвосте")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
