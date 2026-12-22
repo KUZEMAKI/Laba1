@@ -12,6 +12,9 @@ polars = "^2.2.0"
 pyarrow = "^26.0.1"
 sqlalchemy = "^2.1.10"
 psycopg2-binary = "^2.9.13"
+scipy = "^1.18.1"
+scikit-learn = "^1.10.0"
+statsmodels = "^0.15.0"
 
 [dependency-groups]
 dev = [
