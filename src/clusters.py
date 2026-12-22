@@ -38,9 +38,9 @@ PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 CLUSTER_NAMES = {
     0: "Канадские водные объекты",
-    1: "Крупные страны с непрерывным рядом (западные долготы)",
-    2: "Крупные страны с высокими значениями DOC",
-    3: "Северные станции без площади водосбора",
+    1: "Восточные станции с непрерывным рядом",
+    2: "Южные станции с высоким DOC",
+    3: "Северные станции с заполненной площадью водосбора",
     4: "Станции USGS (США)",
     5: "Подробные описания станций",
 }
@@ -465,13 +465,10 @@ def run_clustering(names: dict[int, str] | None = None) -> dict:
     print_table_9(profile, names=names)
 
     pca_info = pca_2d_plot(X_scaled, labels)
+    var = pca_info["explained_variance_ratio"]
     print(
-        "PCA: PC1=%.1f%%, PC2=%.1f%%, сумма=%.1f%%"
-        % (
-            pca_info["explained_variance_ratio"][0] * 100,
-            pca_info["explained_variance_ratio"][1] * 100,
-            pca_info["explained_total"] * 100,
-        )
+        f"PCA: PC1={var[0] * 100:.1f}%, PC2={var[1] * 100:.1f}%, "
+        f"сумма={pca_info['explained_total'] * 100:.1f}%"
     )
 
     X_all_scaled = scaler.transform(X[feature_cols].to_numpy())
