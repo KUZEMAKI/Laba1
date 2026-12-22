@@ -8,7 +8,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.stattools import acf
@@ -145,7 +144,7 @@ def residual_outliers(parts, k: float = 3.0) -> dict:
     outliers = resid[mask]
     periods = [p.strftime("%Y-%m") for p in outliers.index]
     return {
-        "count": int(len(outliers)),
+        "count": len(outliers),
         "periods": periods,
         "median": med,
         "robust_std": spread,
