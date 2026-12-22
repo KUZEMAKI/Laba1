@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import joblib
@@ -15,6 +16,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.impute import SimpleImputer
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import (
     accuracy_score,
@@ -53,6 +55,27 @@ MODELS_DIR = config.PROJECT_ROOT / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 PLOTS_DIR = config.PROJECT_ROOT / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+
+FEATURE_NOTES = {
+    "lat_wgs84": "Часть 1/2: широта различает страны/кластеры (кластер 3 — северные станции +3.94); ЛР2: медианы по странам различаются.",
+    "lon_wgs84": "Часть 1/2: долгота различает страны/кластеры (кластер 1 — восточные +1.02, кластер 0 — западные −0.75).",
+    "upstream_basin_area": "Часть 3: площадь водосбора; в кластере 3 пропуски (basin_area_missing) отличают северные станции.",
+    "country_freq": "Часть 1/2: страна — значимый фактор (Краскел-Уоллис p<0.001); частотное кодирование в Части 3.",
+    "site_country": "Часть 1/2: тесты Манна-Уитни/Краскела-Уоллиса показали различия между странами; в кластерах страны почти разделились.",
+    "site_ts_availability": "Часть 3: агрегат по группе — доступность временного ряда створа.",
+    "site_ts_continuity": "Часть 3: агрегат по группе — непрерывность временного ряда створа; отличает кластеры 1 и 2.",
+    "text_len": "Часть 3 (текст): длина описания; кластер 5 — подробные описания (+5.93).",
+    "word_count": "Часть 3 (текст): число слов; сильно коррелирует с text_len (|r|=1.00) и отброшен.",
+    "has_water_object": "Часть 3 (текст): регулярное выражение water object; кластер 0 — Канада (+1.20).",
+    "has_year_or_code": "Часть 3 (текст): наличие года/кода; кластеры 4 и 5 (+2.45 / +3.05).",
+    "has_usgs": "Часть 3 (текст): слово usgs; кластер 4 — станции USGS (+3.71).",
+    "year": "Часть 2: ряд по датам, перелом 2012-11; год — временной признак.",
+    "month": "Часть 2: сезонность (period=12), месяц — признак.",
+    "day_of_week": "Часть 3: дата; слабо различает.",
+    "is_weekend": "Часть 3: почти постоянный (95.8%), отброшен.",
+    "drainage_region_freq": "Часть 3: категория бассейна; частотное кодирование.",
+    "is_mexico": "Часть 1/2: Мексика — крупнейшая группа (69 421); сильно коррелирует с country_freq.",
+}
 
 
 def load_features() -> pd.DataFrame:
@@ -333,30 +356,6 @@ def plot_confusion_matrix(cm: np.ndarray, out_path: str | Path | None = None) ->
     return out_path
 
 
-def get_feature_names(model: Pipeline) -> list[str]:
-    pre = model.named_steps["preprocessor"]
-    return list(pre.get_feature_names_out())
-
-
-def save_feature_importance(model: Pipeline, out_csv: Path) -> pd.DataFrame | None:
-    names = get_feature_names(model)
-    est = model.named_steps["model"]
-    if hasattr(est, "feature_importances_"):
-        imp = est.feature_importances_
-    elif hasattr(est, "coef_"):
-        coef = est.coef_
-        imp = np.abs(coef).mean(axis=0) if coef.ndim > 1 else np.abs(coef)
-    else:
-        return None
-    df = (
-        pd.DataFrame({"feature": names, "importance": imp})
-        .sort_values("importance", ascending=False)
-        .reset_index(drop=True)
-    )
-    df.to_csv(out_csv, index=False)
-    return df
-
-
 def save_model(model: Pipeline, name: str) -> Path:
     path = MODELS_DIR / f"{name}.joblib"
     joblib.dump(model, path)
@@ -369,6 +368,92 @@ def print_table_10(df_reg: pd.DataFrame, df_clf: pd.DataFrame) -> pd.DataFrame:
     print("\n### Таблица 10. Сравнение моделей")
     print(t10.to_markdown(index=False))
     return t10
+
+
+def permutation_top(
+    model: Pipeline,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    scoring: str,
+    feature_cols: list[str],
+    top_n: int = 10,
+    n_repeats: int = 5,
+) -> pd.DataFrame:
+    """Перестановочная важность признаков (топ-n)."""
+    result = permutation_importance(
+        model,
+        X_test,
+        y_test,
+        scoring=scoring,
+        n_repeats=n_repeats,
+        random_state=RANDOM_STATE,
+        n_jobs=-1,
+    )
+    imp = (
+        pd.DataFrame(
+            {
+                "feature": feature_cols,
+                "importance": result.importances_mean,
+                "std": result.importances_std,
+            }
+        )
+        .sort_values("importance", ascending=False)
+        .reset_index(drop=True)
+    )
+    return imp.head(top_n)
+
+
+def save_importance_json(
+    reg_imp: pd.DataFrame,
+    clf_imp: pd.DataFrame,
+    path: Path | None = None,
+) -> Path:
+    if path is None:
+        path = MODELS_DIR / "importance.json"
+    payload = {
+        "regression": [
+            {
+                "rank": i + 1,
+                "feature": str(r.feature),
+                "importance": float(r.importance),
+            }
+            for i, r in reg_imp.reset_index(drop=True).iterrows()
+        ],
+        "classification": [
+            {
+                "rank": i + 1,
+                "feature": str(r.feature),
+                "importance": float(r.importance),
+            }
+            for i, r in clf_imp.reset_index(drop=True).iterrows()
+        ],
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def print_table_12(
+    reg_imp: pd.DataFrame,
+    clf_imp: pd.DataFrame,
+    top_n: int = 5,
+    which: str = "regression",
+) -> pd.DataFrame:
+    imp = reg_imp if which == "regression" else clf_imp
+    rows = []
+    for i, r in imp.head(top_n).reset_index(drop=True).iterrows():
+        feat = str(r["feature"])
+        rows.append(
+            {
+                "Ранг": i + 1,
+                "Признак": feat,
+                "Важность": round(float(r["importance"]), 5),
+                "Что говорили часть 1 и часть 3": FEATURE_NOTES.get(feat, "—"),
+            }
+        )
+    t12 = pd.DataFrame(rows)
+    print(f"\n### Таблица 12. Важность признаков ({which}, топ-5)")
+    print(t12.to_markdown(index=False))
+    return t12
 
 
 def run_models() -> dict:
@@ -422,35 +507,48 @@ def run_models() -> dict:
     cm_path = plot_confusion_matrix(cm)
     print(f"Матрица ошибок сохранена: {cm_path}")
 
-    key_map = {"Baseline": "baseline", "Линейная": "linear", "Деревья": "tree"}
-    saved_models = {}
-    for name, model in reg_models.items():
-        saved_models[f"{key_map[name]}_reg"] = str(
-            save_model(model, f"{key_map[name]}_reg")
-        )
-    for name, model in clf_models.items():
-        saved_models[f"{key_map[name]}_clf"] = str(
-            save_model(model, f"{key_map[name]}_clf")
-        )
-
-    imp_reg = save_feature_importance(
-        reg_models["Деревья"], MODELS_DIR / "feature_importance_reg.csv"
-    )
-    imp_clf = save_feature_importance(
-        clf_models["Деревья"], MODELS_DIR / "feature_importance_clf.csv"
-    )
-    if imp_reg is not None:
-        imp_reg.to_csv(MODELS_DIR / "feature_importance.csv", index=False)
-
-    print("\nСохранённые модели:")
-    for k, v in saved_models.items():
-        print(f"  {k}: {v}")
+    best_reg_name = df_reg.loc[df_reg["Тест"].astype(float).idxmin(), "Модель"]
+    best_clf_name = df_clf.loc[df_clf["Тест"].astype(float).idxmax(), "Модель"]
     print(
-        f"Важность признаков (регрессия): {MODELS_DIR / 'feature_importance_reg.csv'}"
+        f"\nЛучшая модель регрессии: {best_reg_name}; "
+        f"лучшая модель классификации: {best_clf_name}"
     )
-    print(
-        f"Важность признаков (классификация): {MODELS_DIR / 'feature_importance_clf.csv'}"
+
+    best_reg_model = reg_models[best_reg_name]
+    best_clf_model = clf_models[best_clf_name]
+
+    reg_path = save_model(best_reg_model, "regressor")
+    clf_path = save_model(best_clf_model, "classifier")
+    print(f"Сохранено: {reg_path}")
+    print(f"Сохранено: {clf_path}")
+
+    print("\n=== Перестановочная важность (топ-10) ===")
+    reg_imp = permutation_top(
+        best_reg_model,
+        X_test_r,
+        y_test_r,
+        scoring="neg_mean_absolute_error",
+        feature_cols=feature_cols,
+        top_n=10,
     )
+    clf_imp = permutation_top(
+        best_clf_model,
+        X_test_c,
+        y_test_c,
+        scoring="f1_macro",
+        feature_cols=feature_cols,
+        top_n=10,
+    )
+    print("\nРегрессия:")
+    print(reg_imp.round(5).to_markdown(index=False))
+    print("\nКлассификация:")
+    print(clf_imp.round(5).to_markdown(index=False))
+
+    imp_path = save_importance_json(reg_imp, clf_imp)
+    print(f"\nСохранено: {imp_path}")
+
+    t12_reg = print_table_12(reg_imp, clf_imp, top_n=5, which="regression")
+    t12_clf = print_table_12(reg_imp, clf_imp, top_n=5, which="classification")
 
     return {
         "table_10": t10,
@@ -460,9 +558,15 @@ def run_models() -> dict:
         "extra_clf": extra_clf,
         "confusion_matrix": cm,
         "cm_path": str(cm_path),
-        "saved_models": saved_models,
-        "imp_reg": imp_reg,
-        "imp_clf": imp_clf,
+        "best_reg": best_reg_name,
+        "best_clf": best_clf_name,
+        "regressor_path": str(reg_path),
+        "classifier_path": str(clf_path),
+        "reg_imp": reg_imp,
+        "clf_imp": clf_imp,
+        "importance_path": str(imp_path),
+        "table_12_reg": t12_reg,
+        "table_12_clf": t12_clf,
     }
 
 
