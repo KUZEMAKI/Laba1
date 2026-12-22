@@ -1,4 +1,4 @@
-"""ЛР3, часть 5: модели (регрессия и классификация, baseline, важность признаков)."""
+"""ЛР3, часть 5: модели (регрессия, классификация, baseline, переобучение, важность)."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from sklearn.model_selection import (
 )
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from src import config
 
@@ -45,6 +46,8 @@ SAMPLE_SIZE = 50_000
 RANDOM_STATE = 42
 TEST_SIZE = 0.2
 CV_FOLDS = 5
+
+OVERFIT_DEPTHS = [1, 2, 4, 8, 16, None]
 
 MODELS_DIR = config.PROJECT_ROOT / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
@@ -463,8 +466,128 @@ def run_models() -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Шаг 12. Переобучение дерева решений и утечка
+# ---------------------------------------------------------------------------
+
+
+def run_overfitting(
+    task: str = "classification",
+    depths: list[int | None] | None = None,
+) -> dict:
+    """
+    Обучение DecisionTree с разной глубиной на одной из задач.
+    Возвращает Таблицу 11 (глубина, train, test) и рисунок с обеими кривыми.
+    """
+    if depths is None:
+        depths = OVERFIT_DEPTHS
+
+    X, y_reg, y_clf, _feature_cols, num_cols, cat_cols = build_dataset()
+    X, y_reg, y_clf = sample_dataset(X, y_reg, y_clf)
+
+    if task == "regression":
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y_reg, test_size=TEST_SIZE, random_state=RANDOM_STATE
+        )
+        metric_name = "MAE"
+    elif task == "classification":
+        X_train, X_test, y_train, y_test = train_test_split(
+            X,
+            y_clf,
+            test_size=TEST_SIZE,
+            random_state=RANDOM_STATE,
+            stratify=y_clf,
+        )
+        metric_name = "F1 macro"
+    else:
+        raise ValueError("task must be 'regression' or 'classification'")
+
+    rows = []
+    for depth in depths:
+        if task == "regression":
+            est = DecisionTreeRegressor(max_depth=depth, random_state=RANDOM_STATE)
+        else:
+            est = DecisionTreeClassifier(max_depth=depth, random_state=RANDOM_STATE)
+
+        pipe = Pipeline(
+            [
+                ("preprocessor", make_preprocessor(num_cols, cat_cols)),
+                ("model", est),
+            ]
+        )
+        pipe.fit(X_train, y_train)
+        train_pred = pipe.predict(X_train)
+        test_pred = pipe.predict(X_test)
+
+        if task == "regression":
+            train_score = mean_absolute_error(y_train, train_pred)
+            test_score = mean_absolute_error(y_test, test_pred)
+        else:
+            train_score = f1_score(
+                y_train, train_pred, average="macro", zero_division=0
+            )
+            test_score = f1_score(y_test, test_pred, average="macro", zero_division=0)
+
+        rows.append(
+            {
+                "depth": "без ограничения" if depth is None else depth,
+                "depth_num": 99 if depth is None else depth,
+                "train": float(train_score),
+                "test": float(test_score),
+            }
+        )
+
+    t11 = pd.DataFrame(rows)
+    t11_show = t11[["depth", "train", "test"]].rename(
+        columns={
+            "depth": "Глубина дерева",
+            "train": "Обучающая часть",
+            "test": "Тестовая часть",
+        }
+    )
+
+    out_path = PLOTS_DIR / "lr3_11_overfitting.png"
+    fig, ax = plt.subplots(figsize=(9, 5))
+    ax.plot(
+        t11["depth_num"],
+        t11["train"],
+        marker="o",
+        color="steelblue",
+        label="Обучающая часть",
+    )
+    ax.plot(
+        t11["depth_num"],
+        t11["test"],
+        marker="o",
+        color="darkorange",
+        label="Тестовая часть",
+    )
+    ax.set_xticks(t11["depth_num"])
+    ax.set_xticklabels([str(d) for d in t11["depth"]])
+    ax.set_xlabel("Глубина дерева")
+    ax.set_ylabel(metric_name)
+    ax.set_title(f"Переобучение дерева решений ({task}, {metric_name})")
+    ax.legend()
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+    print(f"\n### Таблица 11. Переобучение дерева ({task}, метрика {metric_name})")
+    print(t11_show.round(4).to_markdown(index=False))
+    print(f"Рисунок: {out_path}")
+
+    return {
+        "table_11": t11_show,
+        "chart": str(out_path),
+        "metric": metric_name,
+        "task": task,
+    }
+
+
 def main() -> None:
     run_models()
+    run_overfitting(task="classification")
 
 
 if __name__ == "__main__":
