@@ -94,11 +94,3 @@ def predict(item: PredictIn) -> dict:
         return service.predict(item)
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from exc
-
-
-
-
-@app.get("/health", response_model=Health, summary="Состояние сервиса")
-def health() -> dict:
-    time.sleep(5)  # ВРЕМЕННО для проверки
-    return service.health()
