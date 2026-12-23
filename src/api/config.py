@@ -8,7 +8,7 @@ from pathlib import Path
 from src import config as project_config
 
 DEFAULT_FEATURES_PATH = project_config.PROCESSED_DIR / "features.parquet"
-DEFAULT_MODEL_PATH = project_config.PROJECT_ROOT / "models" / "classifier.joblib"
+DEFAULT_MODEL_PATH = project_config.PROJECT_ROOT / "models" / "classifier_api.joblib"
 DEFAULT_IMPORTANCE_PATH = project_config.PROJECT_ROOT / "models" / "importance.json"
 
 API_HOST = os.getenv("API_HOST", "127.0.0.1")

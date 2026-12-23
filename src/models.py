@@ -689,9 +689,130 @@ def run_overfitting(
     }
 
 
+def train_api_model() -> dict:
+    """
+    Облегчённая модель для /predict на 7 исходных полях.
+    Признаки строятся из тех же исходных полей, что вводит человек в окне.
+    """
+    from sklearn.metrics import f1_score as _f1
+    from sklearn.model_selection import train_test_split as _split
+
+    clean_path = config.PROCESSED_DIR / "clean.parquet"
+    if not clean_path.exists():
+        raise FileNotFoundError(f"Не найден {clean_path}. Выполните ЛР1.")
+
+    df = pd.read_parquet(
+        clean_path,
+        columns=[
+            "site_country",
+            "lat_wgs84",
+            "lon_wgs84",
+            "upstream_basin_area",
+            "obs_date",
+            "site_name",
+            "obs_time",
+            "is_outlier",
+        ],
+        engine="pyarrow",
+    )
+    df = df.sample(n=min(SAMPLE_SIZE, len(df)), random_state=RANDOM_STATE).reset_index(
+        drop=True
+    )
+
+    d = pd.to_datetime(df["obs_date"], errors="coerce")
+    texts = df["site_name"].astype("string").fillna("")
+    cleaned = (
+        texts.str.lower()
+        .str.replace(r"<[^>]+>", " ", regex=True)
+        .str.replace(r"[^a-zа-я0-9\s]", " ", regex=True)
+        .str.replace(r"\s+", " ", regex=True)
+        .str.strip()
+    )
+    t = df["obs_time"].astype("string")
+    hour = t.str.extract(r"^(\d{1,2}):")[0]
+
+    X = pd.DataFrame(
+        {
+            "lat_wgs84": pd.to_numeric(df["lat_wgs84"], errors="coerce"),
+            "lon_wgs84": pd.to_numeric(df["lon_wgs84"], errors="coerce"),
+            "upstream_basin_area": pd.to_numeric(
+                df["upstream_basin_area"], errors="coerce"
+            ),
+            "site_country": df["site_country"]
+            .astype("string")
+            .fillna("missing")
+            .astype("object"),
+            "year": d.dt.year.astype("float64"),
+            "month": d.dt.month.astype("float64"),
+            "day_of_week": d.dt.day_of_week.astype("float64"),
+            "text_len": texts.str.len().fillna(0).astype("float64"),
+            "word_count": cleaned.str.split().str.len().fillna(0).astype("float64"),
+            "has_water_object": cleaned.str.contains(
+                r"\b(?:river|stream|lake|lagoon|creek|canal|channel|basin|reservoir|estuary)\b",
+                regex=True,
+                na=False,
+            ).astype("float64"),
+            "has_year_or_code": cleaned.str.contains(
+                r"(?:\b(?:19|20)\d{2}\b|\b[a-z]{2,6}\d{2,6}\b)",
+                regex=True,
+                na=False,
+            ).astype("float64"),
+            "hour": pd.to_numeric(hour, errors="coerce"),
+        }
+    )
+    y = pd.to_numeric(df["is_outlier"], errors="coerce").fillna(0).astype(int)
+
+    num_cols = [c for c in X.columns if c != "site_country"]
+    cat_cols = ["site_country"]
+
+    X_train, X_test, y_train, y_test = _split(
+        X, y, test_size=TEST_SIZE, random_state=RANDOM_STATE, stratify=y
+    )
+    pipe = Pipeline(
+        [
+            ("preprocessor", make_preprocessor(num_cols, cat_cols)),
+            (
+                "model",
+                RandomForestClassifier(
+                    n_estimators=50,
+                    max_depth=12,
+                    random_state=RANDOM_STATE,
+                    n_jobs=-1,
+                ),
+            ),
+        ]
+    )
+    pipe.fit(X_train, y_train)
+    pred = pipe.predict(X_test)
+    f1 = float(_f1(y_test, pred, average="macro", zero_division=0))
+
+    out_path = MODELS_DIR / "classifier_api.joblib"
+    joblib.dump(pipe, out_path)
+
+    metrics_path = MODELS_DIR / "api_model_metrics.json"
+    metrics = {
+        "model": "classifier_api.joblib",
+        "target": "is_outlier",
+        "features": list(X.columns),
+        "f1_macro_test": f1,
+        "full_model_f1_macro_test": 0.7302,
+        "baseline_f1_macro_test": 0.4781,
+    }
+    metrics_path.write_text(
+        json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print("\n=== Облегчённая модель для /predict ===")
+    print(f"Признаков: {len(X.columns)} (num={len(num_cols)}, cat={len(cat_cols)})")
+    print(f"F1 macro (test): {f1:.4f}")
+    print(f"Сохранено: {out_path}")
+    print(f"Метрики: {metrics_path}")
+    return metrics
+
+
 def main() -> None:
     run_models()
     run_overfitting(task="classification")
+    train_api_model()
 
 
 if __name__ == "__main__":
