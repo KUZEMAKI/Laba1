@@ -16,6 +16,30 @@ class Health(BaseModel):
     model_version: str | None = None
 
 
+class GroupStats(BaseModel):
+    """Ответ GET /groups/{name}/stats."""
+
+    group: str
+    n: int
+    median: float | None
+    mean: float | None
+    missing_share: float
+
+
+class FeatureImportanceItem(BaseModel):
+    rank: int
+    feature: str
+    importance: float
+
+
+class TopFeatures(BaseModel):
+    """Ответ GET /features/top."""
+
+    task: str
+    limit: int
+    features: list[FeatureImportanceItem]
+
+
 class PredictIn(BaseModel):
     """Исходные поля записи для POST /predict."""
 
