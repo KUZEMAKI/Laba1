@@ -19,6 +19,8 @@ DEFAULT_PREDICT_FIELDS = {
     "obs_time": "12:00",
 }
 
+FLOAT_FIELDS = {"lat_wgs84", "lon_wgs84", "upstream_basin_area"}
+
 
 class App(tk.Tk):
     def __init__(self) -> None:
@@ -45,7 +47,6 @@ class App(tk.Tk):
             entry.insert(0, default)
             entry.grid(row=row, column=1, sticky="we", padx=6, pady=2)
             self.entries[name] = entry
-
         frame_fields.columnconfigure(1, weight=1)
 
         frame_group = tk.Frame(self)
@@ -84,6 +85,11 @@ class App(tk.Tk):
         for btn in self.buttons:
             btn.config(state=state)
 
+    def _show_error(self, message: str, status: str = "Ошибка") -> None:
+        self.output.delete("1.0", tk.END)
+        self.output.insert(tk.END, message)
+        self.status.config(text=status)
+
     def _start_request(self, call) -> None:
         self._set_buttons("disabled")
         self.status.config(text="Запрос отправлен")
@@ -91,8 +97,7 @@ class App(tk.Tk):
 
     def _run_call(self, call) -> None:
         try:
-            result = call()
-            self.results.put(("ok", result))
+            self.results.put(("ok", call()))
         except ApiError as exc:
             self.results.put(("error", str(exc)))
         except Exception as exc:  # noqa: BLE001
@@ -107,13 +112,24 @@ class App(tk.Tk):
                 self.output.insert(tk.END, text)
                 self.status.config(text="Сервер отвечает")
             else:
-                self.output.delete("1.0", tk.END)
-                self.output.insert(tk.END, str(payload))
-                self.status.config(text="Ошибка")
+                self._show_error(str(payload), status="Ошибка")
             self._set_buttons("normal")
         self.after(100, self._poll)
 
-    # --- кнопки ---
+    def _optional(self, name: str):
+        value = self.entries[name].get().strip()
+        return None if value == "" else value
+
+    def _parse_float(self, name: str, optional: bool = False) -> float | None:
+        value = self.entries[name].get().strip()
+        if value == "":
+            if optional:
+                return None
+            raise ValueError("could not convert string to float")
+        try:
+            return float(value)
+        except ValueError:
+            raise ValueError("could not convert string to float") from None
 
     def on_health(self) -> None:
         self._start_request(self.client.health)
@@ -121,9 +137,7 @@ class App(tk.Tk):
     def on_stats(self) -> None:
         name = self.group_entry.get().strip()
         if not name:
-            self.output.delete("1.0", tk.END)
-            self.output.insert(tk.END, "Введите имя группы")
-            self.status.config(text="Введите имя группы")
+            self._show_error("Введите имя группы", status="Введите имя группы")
             return
         self._start_request(lambda: self.client.group_stats(name))
 
@@ -131,20 +145,24 @@ class App(tk.Tk):
         self._start_request(lambda: self.client.top_features(10))
 
     def on_predict(self) -> None:
+        try:
+            lat = self._parse_float("lat_wgs84")
+            lon = self._parse_float("lon_wgs84")
+            area = self._parse_float("upstream_basin_area", optional=True)
+        except ValueError as exc:
+            self._show_error(f"Неверный ввод: {exc}", status="Неверный ввод")
+            return
+
         payload = {
             "site_country": self.entries["site_country"].get().strip(),
-            "lat_wgs84": self.entries["lat_wgs84"].get().strip(),
-            "lon_wgs84": self.entries["lon_wgs84"].get().strip(),
-            "upstream_basin_area": self._optional("upstream_basin_area"),
+            "lat_wgs84": lat,
+            "lon_wgs84": lon,
+            "upstream_basin_area": area,
             "obs_date": self.entries["obs_date"].get().strip(),
             "site_name": self.entries["site_name"].get().strip(),
             "obs_time": self._optional("obs_time"),
         }
         self._start_request(lambda: self.client.predict(payload))
-
-    def _optional(self, name: str):
-        value = self.entries[name].get().strip()
-        return None if value == "" else value
 
 
 def main() -> None:
